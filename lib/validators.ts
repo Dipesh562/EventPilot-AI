@@ -1,6 +1,8 @@
 import {
   addDaysToDate,
   diffCalendarDays,
+  formatMinutesToTime,
+  getEffectiveCoordinatorCount,
   getTodayInIndia,
   parseTimeToMinutes,
   type BudgetLine,
@@ -230,12 +232,19 @@ export function runCodeChecks(
       const sameLocation = normalizeText(a.location) === normalizeText(b.location);
       const sameOwner = normalizeText(a.ownerRole) === normalizeText(b.ownerRole);
       if (sameLocation || sameOwner) {
-        const reasons: string[] = [];
-        if (sameLocation) reasons.push(`location "${a.location}"`);
-        if (sameOwner) reasons.push(`owner "${a.ownerRole}"`);
-        clashes.push(
-          `${a.id} (${a.start}-${a.end}) and ${b.id} (${b.start}-${b.end}) share ${reasons.join(" and ")}`,
-        );
+        if (sameOwner && sameLocation) {
+          clashes.push(
+            `${a.ownerRole} and room "${a.location}" are double-booked across ${a.start}–${a.end} (${a.activity}) and ${b.start}–${b.end} (${b.activity})`,
+          );
+        } else if (sameOwner) {
+          clashes.push(
+            `${a.ownerRole} is assigned to two overlapping activities (${a.start}–${a.end} and ${b.start}–${b.end})`,
+          );
+        } else {
+          clashes.push(
+            `"${a.location}" has overlapping sessions (${a.start}–${a.end} and ${b.start}–${b.end})`,
+          );
+        }
       }
     }
   }
@@ -431,6 +440,145 @@ export function runCodeChecks(
       severity: "warning",
       passed: true,
       detail: "All schedule, task, and checklist owners match defined roles.",
+    });
+  }
+
+  // V11: Role headcount limit across schedule and checklist (Critical)
+  const coordCount = getEffectiveCoordinatorCount(input);
+  const assignedRolesMap = new Map<string, string>();
+  for (const item of draft.schedule) {
+    const norm = normalizeText(item.ownerRole);
+    if (norm && !assignedRolesMap.has(norm)) {
+      assignedRolesMap.set(norm, item.ownerRole.trim());
+    }
+  }
+  for (const item of draft.checklist) {
+    const norm = normalizeText(item.ownerRole);
+    if (norm && !assignedRolesMap.has(norm)) {
+      assignedRolesMap.set(norm, item.ownerRole.trim());
+    }
+  }
+
+  if (assignedRolesMap.size > coordCount) {
+    const roleList = Array.from(assignedRolesMap.values()).join(", ");
+    const evidence = `The plan assigns tasks to ${assignedRolesMap.size} different leads (${roleList}), but you only have ${coordCount} coordinator${coordCount === 1 ? "" : "s"}.`;
+    const fix = `Consolidate schedule and checklist ownership into at most ${coordCount} distinct coordinator role${coordCount === 1 ? "" : "s"}.`;
+    checks.push({ id: "V11", label: "Assigned roles fit coordinator count", severity: "critical", passed: false, detail: evidence });
+    issues.push({ id: "V11", source: "rule", severity: "critical", area: "staffing", evidence, fix });
+  } else {
+    checks.push({
+      id: "V11",
+      label: "Assigned roles fit coordinator count",
+      severity: "critical",
+      passed: true,
+      detail: `${assignedRolesMap.size} distinct coordinator role(s) within limit of ${coordCount}.`,
+    });
+  }
+
+  // V12: Concurrent sessions must not exceed coordinatorCount (Critical)
+  const sweepEvents: Array<{ time: number; delta: number }> = [];
+  for (const item of draft.schedule) {
+    const s = parseTimeToMinutes(item.start);
+    const e = parseEndTimeToMinutes(item.end);
+    if (s !== null && e !== null && e > s) {
+      sweepEvents.push({ time: s, delta: 1 });
+      sweepEvents.push({ time: e, delta: -1 });
+    }
+  }
+  sweepEvents.sort((a, b) => (a.time !== b.time ? a.time - b.time : a.delta - b.delta));
+
+  let activeSessions = 0;
+  let peakSessions = 0;
+  let peakStart = 0;
+  let peakEnd = 0;
+  for (let idx = 0; idx < sweepEvents.length; idx++) {
+    const ev = sweepEvents[idx]!;
+    activeSessions += ev.delta;
+    if (activeSessions > peakSessions) {
+      peakSessions = activeSessions;
+      peakStart = ev.time;
+      const nextEv = sweepEvents[idx + 1];
+      peakEnd = nextEv ? nextEv.time : ev.time;
+    }
+  }
+
+  if (peakSessions > coordCount) {
+    const windowStr =
+      peakEnd > peakStart
+        ? `between ${formatMinutesToTime(peakStart)} and ${formatMinutesToTime(peakEnd)}`
+        : `at ${formatMinutesToTime(peakStart)}`;
+    const evidence = `${peakSessions} concurrent sessions run ${windowStr}, exceeding your ${coordCount} available coordinator${coordCount === 1 ? "" : "s"}.`;
+    const fix = `Stagger or combine concurrent sessions so at most ${coordCount} activit${coordCount === 1 ? "y runs" : "ies run"} at once.`;
+    checks.push({ id: "V12", label: "Concurrent sessions fit coordinator capacity", severity: "critical", passed: false, detail: evidence });
+    issues.push({ id: "V12", source: "rule", severity: "critical", area: "schedule", evidence, fix });
+  } else {
+    checks.push({
+      id: "V12",
+      label: "Concurrent sessions fit coordinator capacity",
+      severity: "critical",
+      passed: true,
+      detail: `Peak concurrency (${peakSessions}) fits ${coordCount} coordinator(s).`,
+    });
+  }
+
+  // V13: Workload balance across coordinators (Warning when coordinatorCount >= 2)
+  const balanceRoles = new Map<string, { name: string; tasks: number }>();
+  for (const r of plan.roles) {
+    const norm = normalizeText(r.name);
+    if (norm && !balanceRoles.has(norm)) {
+      balanceRoles.set(norm, { name: r.name.trim(), tasks: 0 });
+    }
+  }
+  for (const item of draft.checklist) {
+    const norm = normalizeText(item.ownerRole);
+    const existing = balanceRoles.get(norm);
+    if (existing) {
+      existing.tasks += 1;
+    } else if (norm) {
+      balanceRoles.set(norm, { name: item.ownerRole.trim(), tasks: 1 });
+    }
+  }
+
+  let workloadFlagged = false;
+  if (coordCount >= 2 && balanceRoles.size >= 2 && draft.checklist.length >= 3) {
+    const entries = Array.from(balanceRoles.values());
+    const maxEntry = entries.reduce((a, b) => (b.tasks > a.tasks ? b : a));
+    const minEntry = entries.reduce((a, b) => (b.tasks < a.tasks ? b : a));
+    const maxShare = maxEntry.tasks / draft.checklist.length;
+    if (maxShare > 0.6 && minEntry.tasks <= 1) {
+      workloadFlagged = true;
+      const pct = Math.round(maxShare * 100);
+      const evidence = `${maxEntry.name} owns ${maxEntry.tasks} of ${draft.checklist.length} tasks (${pct}%), while ${minEntry.name} has ${minEntry.tasks}.`;
+      const fix = "Redistribute preparation tasks more evenly across your coordinator roles.";
+      checks.push({ id: "V13", label: "Balanced coordinator workload", severity: "warning", passed: false, detail: evidence });
+      issues.push({ id: "V13", source: "rule", severity: "warning", area: "staffing", evidence, fix });
+    }
+  }
+  if (!workloadFlagged) {
+    checks.push({
+      id: "V13",
+      label: "Balanced coordinator workload",
+      severity: "warning",
+      passed: true,
+      detail: "Preparation tasks are reasonably distributed across roles.",
+    });
+  }
+
+  // V14: Guest-to-coordinator staffing ratio advisory (Warning — never auto-loops)
+  const guestsPerCoord = input.guestCount / coordCount;
+  if (guestsPerCoord > 60) {
+    const roundedRatio = Math.round(guestsPerCoord);
+    const evidence = `High crowd-to-coordinator ratio (${roundedRatio} guests per coordinator for ${input.guestCount} guests and ${coordCount} coordinator${coordCount === 1 ? "" : "s"}).`;
+    const fix = "Consider recruiting day-of volunteers, adding coordinators, or simplifying concurrent stations.";
+    checks.push({ id: "V14", label: "Manageable guest-to-coordinator ratio", severity: "warning", passed: false, detail: evidence });
+    issues.push({ id: "V14", source: "rule", severity: "warning", area: "staffing", evidence, fix });
+  } else {
+    checks.push({
+      id: "V14",
+      label: "Manageable guest-to-coordinator ratio",
+      severity: "warning",
+      passed: true,
+      detail: `${Math.round(guestsPerCoord)} guests per coordinator (within 60:1 threshold).`,
     });
   }
 

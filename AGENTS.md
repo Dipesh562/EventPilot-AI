@@ -1,17 +1,17 @@
-# EventPilot AI
+<!-- BEGIN:nextjs-agent-rules -->
 
-Read `docs/PRD.md`, `docs/CONTRACT.md`, and `docs/IMPLEMENTATION_PLAN.md` before any task. `docs/PRD.md` and `docs/CONTRACT.md` are the source of truth.
+## This is NOT the Next.js you know
 
-## Rules
-- Solo 4-hour hackathon. Choose the simplest working solution.
-- Do only the current phase. No new dependency without asking.
-- Inspect files before editing them.
-- TypeScript strict, no `any`. Validate all external data with Zod.
-- Code does arithmetic, date math, diffing, and rule checks (`V1`–`V10`). AI does planning and judgement.
-- Never hardcode secrets. `GEMINI_API_KEY` must stay on the server.
-- Never fake AI output, progress, or test results. Mocks only inside tests.
-- Check current official docs before using Gemini or Next.js APIs.
-- After each phase run tests, type check, and build. Fix failures before reporting.
-- Report: implemented, files changed, tested, remaining issues, next action.
-- Append the prompt used and its outcome to `PROMPTS.md`.
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

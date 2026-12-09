@@ -1,24 +1,16 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #f7f8fa;
+  --paper: #f8fafc;
   --surface: #ffffff;
-  --ink: #16202e;
-  --muted: #516075;
-  --border: #d8dee6;
-  --cobalt: #2447d8;
-  --cobalt-soft: #eef2ff;
-  --amber: #8f5600;
-  --amber-soft: #fef6e6;
-  --red: #b3261e;
-  --red-soft: #fdf0ef;
-  --green: #176b42;
-  --green-soft: #ecf7f0;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --accent: #2563eb;
 }
 
 @theme {
-  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
-  --font-sans: var(--font-source-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
 html,
@@ -27,10 +19,6 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-}
-
-.font-display {
-  font-family: var(--font-display);
 }
 
 .tabular-nums {
@@ -61,8 +49,8 @@ body {
 
   table,
   tr,
-  li {
+  li,
+  section {
     break-inside: avoid;
   }
 }
-

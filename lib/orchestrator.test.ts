@@ -24,6 +24,7 @@ function makeInput(overrides: Partial<EventInput> = {}): EventInput {
     eventDate: "2026-12-23",
     budget: 50000,
     guestCount: 300,
+    coordinatorCount: 8,
     startTime: "10:00",
     durationHours: 6,
     foodFloorPerGuest: 80,
@@ -108,7 +109,7 @@ describe("orchestratePlan", () => {
     const result = await orchestratePlan(makeInput(), { today: TODAY, callAgent: caller });
     expect(calledSteps).toEqual(["mastermind", "workhorse", "critic"]);
     expect(result.status).toBe("Checks passed");
-    expect(result.passedCount).toBe(10);
+    expect(result.passedCount).toBe(14);
     expect(result.repairRounds).toBe(0);
     expect(result.changes).toHaveLength(0);
     expect(result.criticSucceeded).toBe(true);
@@ -159,7 +160,7 @@ describe("orchestratePlan", () => {
     expect(result.draft?.version).toBe(2);
     expect(result.changes.length).toBeGreaterThanOrEqual(2);
     expect(result.resolvedIssueIds).toContain("A1");
-    expect(result.passedCount).toBe(10);
+    expect(result.passedCount).toBe(14);
   });
 
   it("stops after 2 repair rounds and marks Needs your decision when critical issues remain", async () => {
@@ -201,7 +202,7 @@ describe("orchestratePlan", () => {
     expect(result.status).toBe("Partially checked");
     expect(result.criticSucceeded).toBe(false);
     expect(result.draft?.version).toBe(1);
-    expect(result.passedCount).toBe(10);
+    expect(result.passedCount).toBe(14);
     expect(result.error?.step).toBe("critic");
     expect(result.error?.retryable).toBe(true);
   });
@@ -244,7 +245,7 @@ describe("Phase 7 stress tests, clash injection, and Markdown export", () => {
     expect(stressSteps).not.toContain("mastermind");
     expect(stressSteps).toEqual(["critic", "repair", "critic"]);
     expect(stressed.status).toBe("Checks passed");
-    expect(stressed.passedCount).toBe(10);
+    expect(stressed.passedCount).toBe(14);
   });
 
   it("stressTestPlan (Budget -20%) stops with 0 AI calls if budget becomes infeasible", async () => {
@@ -330,8 +331,49 @@ describe("Phase 7 stress tests, clash injection, and Markdown export", () => {
 
     const md = formatPlanAsMarkdown(repaired);
     expect(md).toContain("EventPilot AI Run Sheet");
+    expect(md).toContain("Coordinators:");
+    expect(md).toContain("Team Responsibilities Summary");
     expect(md).toContain("Injected for testing");
     expect(md).toContain("AI Estimates, Not Vendor Quotes");
+  });
+
+  it("passes coordinatorCount through orchestrator and repairs a headcount violation", async () => {
+    let seenCoordInput: number | undefined;
+    const singleCoordPlan: MastermindPlan = {
+      ...makePlan(),
+      roles: [{ name: "Event Lead", headcount: 1 }],
+      tasks: makePlan().tasks.map((t) => ({ ...t, ownerRole: "Event Lead" })),
+    };
+    const overStaffedDraft = makeValidPayload(); // uses both Event Lead & Tech Lead
+
+    const caller: AgentCaller = async (req) => {
+      const typedReq = req as AgentRequest;
+      seenCoordInput = typedReq.input.coordinatorCount;
+      if (typedReq.step === "mastermind") return singleCoordPlan as never;
+      if (typedReq.step === "workhorse") return overStaffedDraft as never;
+      if (typedReq.step === "critic") return { issues: [], resolvedIds: [] } as never;
+      if (typedReq.step === "repair") {
+        // Verify V11 triggered repair
+        expect(typedReq.issues.some((i) => i.id === "V11")).toBe(true);
+        const fixed: RepairPayload = {
+          schedule: overStaffedDraft.schedule.map((s) => ({ ...s, ownerRole: "Event Lead" })),
+          budget: overStaffedDraft.budget,
+          checklist: overStaffedDraft.checklist.map((c) => ({ ...c, ownerRole: "Event Lead" })),
+          notes: ["Consolidated all ownership to Event Lead for 1 coordinator"],
+        };
+        return fixed as never;
+      }
+      throw new Error("Unexpected step");
+    };
+
+    const result = await orchestratePlan(
+      makeInput({ guestCount: 40, coordinatorCount: 1 }),
+      { today: TODAY, callAgent: caller },
+    );
+    expect(seenCoordInput).toBe(1);
+    expect(result.repairRounds).toBe(1);
+    expect(result.status).toBe("Checks passed");
+    expect(result.passedCount).toBe(14);
   });
 });
 

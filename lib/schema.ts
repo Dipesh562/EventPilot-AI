@@ -85,6 +85,25 @@ export function diffCalendarDays(fromDate: string, toDate: string): number {
   return Math.round((utc2 - utc1) / (1000 * 60 * 60 * 24));
 }
 
+export function getDefaultCoordinatorCount(guestCount: number): number {
+  if (!Number.isFinite(guestCount) || guestCount < 1) return 3;
+  return Math.max(2, Math.min(12, Math.ceil(guestCount / 40)));
+}
+
+export function getEffectiveCoordinatorCount(
+  input: Pick<EventInput, "guestCount"> & { coordinatorCount?: number },
+): number {
+  if (
+    typeof input.coordinatorCount === "number" &&
+    Number.isInteger(input.coordinatorCount) &&
+    input.coordinatorCount >= 1 &&
+    input.coordinatorCount <= 50
+  ) {
+    return input.coordinatorCount;
+  }
+  return getDefaultCoordinatorCount(input.guestCount);
+}
+
 export const EventInputSchema = z
   .object({
     eventType: z
@@ -106,6 +125,12 @@ export const EventInputSchema = z
       .int("Guest count must be a whole number.")
       .min(1, "Guest count must be at least 1.")
       .max(100_000, "Guest count exceeds supported limit."),
+    coordinatorCount: z
+      .number()
+      .int("Coordinator count must be a whole number.")
+      .min(1, "At least 1 coordinator is required.")
+      .max(50, "Coordinator count cannot exceed 50.")
+      .optional(),
     startTime: z
       .string()
       .trim()
@@ -129,6 +154,10 @@ export const EventInputSchema = z
       .max(500, "Notes cannot exceed 500 characters.")
       .default(""),
   })
+  .transform((data) => ({
+    ...data,
+    coordinatorCount: data.coordinatorCount ?? getDefaultCoordinatorCount(data.guestCount),
+  }))
   .superRefine((data, ctx) => {
     const startMinutes = parseTimeToMinutes(data.startTime);
     if (startMinutes !== null) {
@@ -311,12 +340,13 @@ export function getEventPresets(today: string = getTodayInIndia()): EventPreset[
     {
       id: "techfest",
       label: "TechFest",
-      summary: "300 guests · ₹50,000 · 6 hrs",
+      summary: "300 guests · ₹50,000 · 8 coordinators",
       buildInput: (baseToday = today) => ({
         eventType: "College TechFest",
         eventDate: addDaysToDate(baseToday, 14),
         budget: 50000,
         guestCount: 300,
+        coordinatorCount: 8,
         startTime: "10:00",
         durationHours: 6,
         foodFloorPerGuest: 80,
@@ -326,12 +356,13 @@ export function getEventPresets(today: string = getTodayInIndia()): EventPreset[
     {
       id: "workshop",
       label: "Workshop",
-      summary: "80 guests · ₹15,000 · 6 hrs",
+      summary: "80 guests · ₹15,000 · 3 coordinators",
       buildInput: (baseToday = today) => ({
         eventType: "Hands-on Design & AI Workshop",
         eventDate: addDaysToDate(baseToday, 10),
         budget: 15000,
         guestCount: 80,
+        coordinatorCount: 3,
         startTime: "10:00",
         durationHours: 6,
         foodFloorPerGuest: 80,
@@ -341,12 +372,13 @@ export function getEventPresets(today: string = getTodayInIndia()): EventPreset[
     {
       id: "birthday",
       label: "Birthday",
-      summary: "50 guests · ₹25,000 · 4 hrs",
+      summary: "50 guests · ₹25,000 · 2 coordinators",
       buildInput: (baseToday = today) => ({
         eventType: "Family Birthday Party",
         eventDate: addDaysToDate(baseToday, 7),
         budget: 25000,
         guestCount: 50,
+        coordinatorCount: 2,
         startTime: "17:00",
         durationHours: 4,
         foodFloorPerGuest: 80,
@@ -356,12 +388,13 @@ export function getEventPresets(today: string = getTodayInIndia()): EventPreset[
     {
       id: "tight-budget",
       label: "Tight budget",
-      summary: "300 guests · ₹15,000 · Stress test",
+      summary: "300 guests · ₹15,000 · 8 coordinators",
       buildInput: (baseToday = today) => ({
         eventType: "College TechFest",
         eventDate: addDaysToDate(baseToday, 14),
         budget: 15000,
         guestCount: 300,
+        coordinatorCount: 8,
         startTime: "10:00",
         durationHours: 6,
         foodFloorPerGuest: 80,

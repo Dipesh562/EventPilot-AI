@@ -1,246 +1,128 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { AgentTimeline } from "@/components/AgentTimeline";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { EventForm } from "@/components/EventForm";
-import { PlanView } from "@/components/PlanView";
-import {
-  injectClashAndRepair,
-  orchestratePlan,
-  stressTestPlan,
-  type OrchestrationResult,
-  type TimelineEvent,
-} from "@/lib/orchestrator";
-import { getEventPresets, getTodayInIndia, type EventInput } from "@/lib/schema";
+import type { TimelineEvent } from "@/lib/orchestrator";
+import { usePlan } from "@/lib/plan-context";
+import type { EventInput } from "@/lib/schema";
+
+interface StepState {
+  status: "waiting" | "active" | "done";
+}
+
+function deriveSteps(events: TimelineEvent[]): [StepState, StepState, StepState] {
+  const m = events.filter((e) => e.agent === "Mastermind");
+  const w = events.filter((e) => e.agent === "Workhorse");
+  const v = events.filter(
+    (e) =>
+      e.agent === "Code Rules" ||
+      e.agent === "Devil's Advocate" ||
+      (e.agent === "Workhorse" && e.message.includes("Repair")),
+  );
+
+  return [
+    { status: m.some((e) => e.status === "done") ? "done" : "active" },
+    { status: w.length === 0 ? "waiting" : w.some((e) => e.status === "done") ? "done" : "active" },
+    { status: v.length === 0 ? "waiting" : v.some((e) => e.status === "running") ? "active" : "done" },
+  ];
+}
 
 export default function HomePage() {
-  const [defaultInput, setDefaultInput] = useState<EventInput>(() => {
-    const today = getTodayInIndia();
-    const first = getEventPresets(today)[0]!;
-    return first.buildInput(today);
-  });
-  const [formKey, setFormKey] = useState(0);
-  const [isRunning, setIsRunning] = useState(false);
-  const [liveEvents, setLiveEvents] = useState<TimelineEvent[]>([]);
-  const [result, setResult] = useState<OrchestrationResult | null>(null);
-  const lastSubmittedInput = useRef<EventInput | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const router = useRouter();
+  const { input, result, isRunning, liveEvents, runPlan, resetPlan } = usePlan();
 
-  const runPlan = async (input: EventInput) => {
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    lastSubmittedInput.current = input;
-    setIsRunning(true);
-    setLiveEvents([]);
-    setResult(null);
-
-    const out = await orchestratePlan(input, {
-      signal: controller.signal,
-      onEvent: (ev) => {
-        setLiveEvents((prev) => [...prev, ev]);
-      },
-    });
-
-    if (!controller.signal.aborted) {
-      setResult(out);
-      setIsRunning(false);
+  const handleSubmit = async (nextInput: EventInput) => {
+    const out = await runPlan(nextInput);
+    if (out) {
+      router.push("/plan");
     }
   };
 
-  const handleApplyAdjustedInput = (nextInput: EventInput) => {
-    setDefaultInput(nextInput);
-    setFormKey((k) => k + 1);
-    void runPlan(nextInput);
-  };
-
-  const handleRetry = () => {
-    if (lastSubmittedInput.current) {
-      void runPlan(lastSubmittedInput.current);
-    }
-  };
-
-  const handleReset = () => {
-    abortControllerRef.current?.abort();
-    setIsRunning(false);
-    setLiveEvents([]);
-    setResult(null);
-  };
-
-  const handleAdd50Guests = async () => {
-    if (!result || isRunning) return;
-    const nextInput: EventInput = {
-      ...result.input,
-      guestCount: result.input.guestCount + 50,
-    };
-    setDefaultInput(nextInput);
-    setFormKey((k) => k + 1);
-
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    lastSubmittedInput.current = nextInput;
-    setIsRunning(true);
-    setLiveEvents([]);
-    const snapshot = result;
-    setResult(null);
-
-    const out = await stressTestPlan({
-      previousResult: snapshot,
-      nextInput,
-      label: "+50 guests",
-      options: {
-        signal: controller.signal,
-        onEvent: (ev) => setLiveEvents((prev) => [...prev, ev]),
-      },
-    });
-    if (!controller.signal.aborted) {
-      setResult(out);
-      setIsRunning(false);
-    }
-  };
-
-  const handleCutBudget20 = async () => {
-    if (!result || isRunning) return;
-    const nextInput: EventInput = {
-      ...result.input,
-      budget: Math.max(1, Math.round(result.input.budget * 0.8)),
-    };
-    setDefaultInput(nextInput);
-    setFormKey((k) => k + 1);
-
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    lastSubmittedInput.current = nextInput;
-    setIsRunning(true);
-    setLiveEvents([]);
-    const snapshot = result;
-    setResult(null);
-
-    const out = await stressTestPlan({
-      previousResult: snapshot,
-      nextInput,
-      label: "Budget -20%",
-      options: {
-        signal: controller.signal,
-        onEvent: (ev) => setLiveEvents((prev) => [...prev, ev]),
-      },
-    });
-    if (!controller.signal.aborted) {
-      setResult(out);
-      setIsRunning(false);
-    }
-  };
-
-  const handleInjectClash = async () => {
-    if (!result || !result.draft || !result.plan || isRunning) return;
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    setIsRunning(true);
-    setLiveEvents([]);
-    const snapshot = result;
-    setResult(null);
-
-    const out = await injectClashAndRepair({
-      previousResult: snapshot,
-      options: {
-        signal: controller.signal,
-        onEvent: (ev) => setLiveEvents((prev) => [...prev, ev]),
-      },
-    });
-    if (!controller.signal.aborted) {
-      setResult(out);
-      setIsRunning(false);
-    }
-  };
-
-  const showWorkspace = isRunning || result !== null || liveEvents.length > 0;
+  const steps = deriveSteps(liveEvents);
+  const labels = [
+    "Structuring phases & tasks",
+    "Drafting schedule, budget & checklist",
+    "Checking conflicts & auto-fixing",
+  ];
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#16202E]">
-      <header className="border-b border-[#D8DEE6] bg-white">
-        <div className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div>
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#2447D8] text-xs font-extrabold text-white"
-              >
-                EP
-              </span>
-              <h1 className="font-display text-xl font-extrabold tracking-tight text-[#16202E] sm:text-2xl">
-                EventPilot AI
-              </h1>
-            </div>
-            <p className="mt-1 text-sm text-[#516075]">
-              Three agents share one event run sheet, verify the numbers in code, repair conflicts, and tell you honestly when a plan cannot work.
-            </p>
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
+      <header className="border-b border-[#E2E8F0] bg-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#2563EB] text-[10px] font-bold text-white">
+              EP
+            </span>
+            <h1 className="text-sm font-semibold tracking-tight text-[#0F172A]">
+              EventPilot AI
+            </h1>
           </div>
-          <div className="text-xs font-medium text-[#516075]">
-            Code checks the rules · AI checks the judgement
-          </div>
+
+          {result && !isRunning && (
+            <Link
+              href="/plan"
+              className="rounded-md border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#2563EB] hover:bg-[#F8FAFC]"
+            >
+              Active Plan →
+            </Link>
+          )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        <div className="print:hidden">
-          <EventForm
-            key={formKey}
-            initialValue={defaultInput}
-            isRunning={isRunning}
-            onSubmit={runPlan}
-            onReset={handleReset}
-            hasResult={showWorkspace}
-          />
-        </div>
-
-        {showWorkspace && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr] lg:items-start">
-            <div className="lg:sticky lg:top-4">
-              <AgentTimeline events={liveEvents} isRunning={isRunning} />
+      <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+        {isRunning ? (
+          <section
+            aria-label="Generating plan"
+            aria-live="polite"
+            className="mx-auto max-w-md rounded-xl border border-[#E2E8F0] bg-white p-6"
+          >
+            <div className="flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="h-4 w-4 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin"
+              />
+              <h2 className="text-sm font-semibold text-[#0F172A]">{input.eventType}</h2>
             </div>
 
-            <div>
-              {isRunning && !result ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="rounded-xl border border-[#D8DEE6] bg-white p-6 shadow-xs"
+            <ol className="mt-5 space-y-2.5">
+              {steps.map((st, idx) => (
+                <li
+                  key={labels[idx]}
+                  className="flex items-center justify-between rounded-md border border-[#E2E8F0] px-3.5 py-2.5 text-xs"
                 >
-                  <div className="flex items-center gap-3">
-                    <span
-                      aria-hidden="true"
-                      className="h-5 w-5 rounded-full border-2 border-[#2447D8] border-t-transparent animate-spin"
-                    />
-                    <h2 className="font-display text-lg font-bold text-[#16202E]">
-                      Coordinating your event run sheet...
-                    </h2>
-                  </div>
-                  <p className="mt-2 text-sm text-[#516075]">
-                    Follow live handoffs in the Agent Handoff Log. Code checks and Devil&apos;s Advocate review run automatically once the draft is ready.
-                  </p>
-                </div>
-              ) : (
-                result && (
-                  <PlanView
-                    result={result}
-                    isRunning={isRunning}
-                    onRetry={handleRetry}
-                    onApplyAdjustedInput={handleApplyAdjustedInput}
-                    onAdd50Guests={handleAdd50Guests}
-                    onCutBudget20={handleCutBudget20}
-                    onInjectClash={handleInjectClash}
-                  />
-                )
-              )}
-            </div>
-          </div>
+                  <span
+                    className={
+                      st.status === "waiting" ? "text-[#94A3B8]" : "font-medium text-[#0F172A]"
+                    }
+                  >
+                    {idx + 1}. {labels[idx]}
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      st.status === "done"
+                        ? "text-[#047857]"
+                        : st.status === "active"
+                          ? "text-[#2563EB]"
+                          : "text-[#94A3B8]"
+                    }`}
+                  >
+                    {st.status === "done" ? "Done" : st.status === "active" ? "Working" : "Queued"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : (
+          <EventForm
+            initialValue={input}
+            isRunning={isRunning}
+            onSubmit={handleSubmit}
+            onReset={resetPlan}
+            hasResult={result !== null}
+          />
         )}
       </main>
     </div>
   );
 }
-

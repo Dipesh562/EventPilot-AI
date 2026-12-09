@@ -1,5 +1,5 @@
 import type { OrchestrationResult } from "./orchestrator";
-import { addDaysToDate } from "./schema";
+import { addDaysToDate, getEffectiveCoordinatorCount } from "./schema";
 import {
   formatINR,
   getBudgetLineTotal,
@@ -20,6 +20,7 @@ export function formatPlanAsMarkdown(result: OrchestrationResult): string {
     `- **Date:** ${input.eventDate}`,
     `- **Window:** ${input.startTime} (${input.durationHours} hrs)`,
     `- **Guests:** ${input.guestCount}`,
+    `- **Coordinators:** ${getEffectiveCoordinatorCount(input)}`,
     `- **Budget:** ${formatINR(input.budget)}`,
     `- **Food floor (user assumption):** ${formatINR(input.foodFloorPerGuest)}/guest`,
     `- **Status:** ${status}${totalCount > 0 ? ` (${passedCount} of ${totalCount} code checks passed)` : ""}`,
@@ -70,6 +71,36 @@ export function formatPlanAsMarkdown(result: OrchestrationResult): string {
     for (const c of sortedChecklist) {
       const due = addDaysToDate(input.eventDate, -c.daysBeforeEvent);
       lines.push(`| ${due} (${c.daysBeforeEvent}d before) | ${c.taskId} | ${c.action} | ${c.ownerRole} |`);
+    }
+
+    // Team Responsibilities Summary grouped by coordinator
+    const byOwner = new Map<string, { schedule: string[]; tasks: string[] }>();
+    for (const item of draft.schedule) {
+      const owner = item.ownerRole.trim();
+      const entry = byOwner.get(owner) ?? { schedule: [], tasks: [] };
+      entry.schedule.push(`${item.start}–${item.end}: ${item.activity} (${item.location})`);
+      byOwner.set(owner, entry);
+    }
+    for (const item of sortedChecklist) {
+      const owner = item.ownerRole.trim();
+      const entry = byOwner.get(owner) ?? { schedule: [], tasks: [] };
+      const due = addDaysToDate(input.eventDate, -item.daysBeforeEvent);
+      entry.tasks.push(`${item.action} (due ${due})`);
+      byOwner.set(owner, entry);
+    }
+    if (byOwner.size > 0) {
+      lines.push("", "## Team Responsibilities Summary");
+      for (const [owner, entry] of byOwner) {
+        lines.push(
+          `### ${owner} (${entry.schedule.length} session${entry.schedule.length === 1 ? "" : "s"}, ${entry.tasks.length} task${entry.tasks.length === 1 ? "" : "s"})`,
+        );
+        for (const s of entry.schedule) {
+          lines.push(`- Session: ${s}`);
+        }
+        for (const t of entry.tasks) {
+          lines.push(`- Task: ${t}`);
+        }
+      }
     }
   }
 

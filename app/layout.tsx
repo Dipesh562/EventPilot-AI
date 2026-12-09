@@ -1,23 +1,17 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Source_Sans_3 } from "next/font/google";
+import { Inter } from "next/font/google";
+import { PlanProvider } from "@/lib/plan-context";
 import "./globals.css";
 
-const bricolage = Bricolage_Grotesque({
+const inter = Inter({
   subsets: ["latin"],
-  variable: "--font-bricolage",
-  display: "swap",
-});
-
-const sourceSans = Source_Sans_3({
-  subsets: ["latin"],
-  variable: "--font-source-sans",
+  variable: "--font-inter",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "EventPilot AI — Three-Agent Event Run Sheet",
-  description:
-    "Three agents share one event plan, challenge it with code checks and judgement review, repair it, and state honestly when it cannot work.",
+  title: "EventPilot AI",
+  description: "Three agents. One verified event plan.",
 };
 
 export default function RootLayout({
@@ -26,11 +20,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${bricolage.variable} ${sourceSans.variable}`}>
-      <body className="min-h-screen bg-[#F7F8FA] text-[#16202E] antialiased selection:bg-[#2447D8]/15 selection:text-[#16202E]">
-        {children}
+    <html lang="en" className={inter.variable}>
+      <body className="min-h-screen bg-[#F8FAFC] text-[#0F172A] antialiased selection:bg-[#2563EB]/15">
+        <PlanProvider>{children}</PlanProvider>
       </body>
     </html>
   );
 }
-

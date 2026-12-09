@@ -15,6 +15,7 @@ function makeBaseInput(overrides: Partial<EventInput> = {}): EventInput {
     eventDate: "2026-12-23",
     budget: 50000,
     guestCount: 300,
+    coordinatorCount: 8,
     startTime: "10:00",
     durationHours: 6,
     foodFloorPerGuest: 80,
@@ -101,10 +102,10 @@ describe("checkFeasibility", () => {
 });
 
 describe("runCodeChecks (V1–V10)", () => {
-  it("passes all 10 checks for a valid plan including parallel activities in different rooms with different owners", () => {
+  it("passes all 14 checks for a valid balanced plan within coordinator count", () => {
     const res = runCodeChecks(makeBaseInput(), makeBasePlan(), makeBaseDraft(), TODAY);
-    expect(res.passedCount).toBe(10);
-    expect(res.totalCount).toBe(10);
+    expect(res.passedCount).toBe(14);
+    expect(res.totalCount).toBe(14);
     expect(res.issues).toHaveLength(0);
     expect(res.hasCritical).toBe(false);
   });
@@ -232,6 +233,58 @@ describe("runCodeChecks (V1–V10)", () => {
     const v10 = res.issues.find((i) => i.id === "V10");
     expect(v10?.severity).toBe("warning");
     expect(res.hasCritical).toBe(false);
+  });
+
+  it("V11: flags critical issue when assigned unique roles exceed coordinatorCount", () => {
+    const res = runCodeChecks(
+      makeBaseInput({ coordinatorCount: 2, guestCount: 80 }),
+      makeBasePlan(),
+      makeBaseDraft(),
+      TODAY,
+    );
+    const v11 = res.issues.find((i) => i.id === "V11");
+    expect(v11?.severity).toBe("critical");
+    expect(v11?.evidence).toContain("4 different leads");
+    expect(v11?.evidence).toContain("2 coordinators");
+  });
+
+  it("V12: flags critical issue when concurrent sessions exceed coordinatorCount", () => {
+    const draft = makeBaseDraft();
+    // S3 and S4 already run 12:30-14:00 (2 concurrent). Set coordinatorCount to 1.
+    const res = runCodeChecks(
+      makeBaseInput({ coordinatorCount: 1, guestCount: 50 }),
+      makeBasePlan(),
+      draft,
+      TODAY,
+    );
+    const v12 = res.issues.find((i) => i.id === "V12");
+    expect(v12?.severity).toBe("critical");
+    expect(v12?.evidence).toContain("2 concurrent sessions");
+  });
+
+  it("V13: flags workload imbalance warning when one coordinator owns >60% while another has <=1", () => {
+    const draft = makeBaseDraft();
+    // Reassign 6 of 8 checklist items to Event Lead, leaving Logistics Lead with 0
+    draft.checklist = draft.checklist.map((c, idx) => ({
+      ...c,
+      ownerRole: idx < 6 ? "Event Lead" : "Technical Lead",
+    }));
+    const res = runCodeChecks(makeBaseInput({ coordinatorCount: 4 }), makeBasePlan(), draft, TODAY);
+    const v13 = res.issues.find((i) => i.id === "V13");
+    expect(v13?.severity).toBe("warning");
+    expect(v13?.evidence).toContain("Event Lead");
+  });
+
+  it("V14: flags high guest-to-coordinator ratio as advisory warning without infinite loop", () => {
+    const res = runCodeChecks(
+      makeBaseInput({ guestCount: 300, coordinatorCount: 2 }),
+      makeBasePlan(),
+      makeBaseDraft(),
+      TODAY,
+    );
+    const v14 = res.issues.find((i) => i.id === "V14");
+    expect(v14?.severity).toBe("warning");
+    expect(v14?.evidence).toContain("150 guests per coordinator");
   });
 });
 
