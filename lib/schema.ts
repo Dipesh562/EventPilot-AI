@@ -1,4 +1,26 @@
 import { z } from "zod";
+import {
+  DEFAULT_DURATION_HOURS,
+  DEFAULT_FOOD_FLOOR_PER_GUEST,
+  DEFAULT_START_TIME,
+  MAX_BUDGET_INR,
+  MAX_COORDINATORS,
+  MAX_CRITIC_ISSUES,
+  MAX_DURATION_HOURS,
+  MAX_EVENT_TYPE_LENGTH,
+  MAX_GUEST_COUNT,
+  MAX_NOTES_LENGTH,
+  MIN_COORDINATORS,
+  MIN_DURATION_HOURS,
+  MINUTES_PER_DAY,
+  MINUTES_PER_HOUR,
+} from "./constants";
+import { isValidCalendarDate } from "./date";
+import { parseTimeToMinutes } from "./format";
+
+export { addDaysToDate, diffCalendarDays, getTodayInIndia, isValidCalendarDate } from "./date";
+export { formatMinutesToTime, parseTimeToMinutes } from "./format";
+export { getEventPresets, type EventPreset } from "./presets";
 
 export const BUDGET_CATEGORIES = [
   "food",
@@ -23,94 +45,36 @@ export const PLAN_STATUSES = [
 export type PlanStatus = (typeof PLAN_STATUSES)[number];
 
 const HH_MM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
-const YYYY_MM_DD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-export function parseTimeToMinutes(time: string): number | null {
-  const match = HH_MM_REGEX.exec(time.trim());
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  return hours * 60 + minutes;
-}
-
-export function formatMinutesToTime(totalMinutes: number): string {
-  const clamped = Math.max(0, Math.min(24 * 60, Math.round(totalMinutes)));
-  const hours = Math.floor(clamped / 60);
-  const minutes = clamped % 60;
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
-export function isValidCalendarDate(dateStr: string): boolean {
-  if (!YYYY_MM_DD_REGEX.test(dateStr)) return false;
-  const [yStr, mStr, dStr] = dateStr.split("-");
-  const year = Number(yStr);
-  const month = Number(mStr);
-  const day = Number(dStr);
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year &&
-    dt.getUTCMonth() === month - 1 &&
-    dt.getUTCDate() === day
-  );
-}
-
-/**
- * Returns today's calendar date (YYYY-MM-DD) in India Standard Time (Asia/Kolkata).
- */
-export function getTodayInIndia(now: Date = new Date()): string {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  return formatter.format(now);
-}
-
-export function addDaysToDate(dateStr: string, days: number): string {
-  const [yStr, mStr, dStr] = dateStr.split("-");
-  const dt = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr)));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  const year = dt.getUTCFullYear();
-  const month = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(dt.getUTCDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-export function diffCalendarDays(fromDate: string, toDate: string): number {
-  const [y1, m1, d1] = fromDate.split("-").map(Number);
-  const [y2, m2, d2] = toDate.split("-").map(Number);
-  const utc1 = Date.UTC(y1 ?? 0, (m1 ?? 1) - 1, d1 ?? 1);
-  const utc2 = Date.UTC(y2 ?? 0, (m2 ?? 1) - 1, d2 ?? 1);
-  return Math.round((utc2 - utc1) / (1000 * 60 * 60 * 24));
-}
-
+/** Computes default coordinator headcount when omitted (~1 coordinator per 40 guests, clamped 2–12). */
 export function getDefaultCoordinatorCount(guestCount: number): number {
   if (!Number.isFinite(guestCount) || guestCount < 1) return 3;
   return Math.max(2, Math.min(12, Math.ceil(guestCount / 40)));
 }
 
+/** Resolves valid coordinatorCount or falls back safely for legacy payloads. */
 export function getEffectiveCoordinatorCount(
   input: Pick<EventInput, "guestCount"> & { coordinatorCount?: number },
 ): number {
   if (
     typeof input.coordinatorCount === "number" &&
     Number.isInteger(input.coordinatorCount) &&
-    input.coordinatorCount >= 1 &&
-    input.coordinatorCount <= 50
+    input.coordinatorCount >= MIN_COORDINATORS &&
+    input.coordinatorCount <= MAX_COORDINATORS
   ) {
     return input.coordinatorCount;
   }
   return getDefaultCoordinatorCount(input.guestCount);
 }
 
+/** Validated event configuration schema shared by client forms, API routes, and orchestrator. */
 export const EventInputSchema = z
   .object({
     eventType: z
       .string()
       .trim()
       .min(2, "Event type must be at least 2 characters.")
-      .max(100, "Event type must be 100 characters or fewer."),
+      .max(MAX_EVENT_TYPE_LENGTH, `Event type must be ${MAX_EVENT_TYPE_LENGTH} characters or fewer.`),
     eventDate: z
       .string()
       .trim()
@@ -119,39 +83,39 @@ export const EventInputSchema = z
       .number()
       .finite("Budget must be a valid number.")
       .gt(0, "Budget must be greater than ₹0.")
-      .max(100_000_000, "Budget exceeds supported limit."),
+      .max(MAX_BUDGET_INR, "Budget exceeds supported limit."),
     guestCount: z
       .number()
       .int("Guest count must be a whole number.")
       .min(1, "Guest count must be at least 1.")
-      .max(100_000, "Guest count exceeds supported limit."),
+      .max(MAX_GUEST_COUNT, "Guest count exceeds supported limit."),
     coordinatorCount: z
       .number()
       .int("Coordinator count must be a whole number.")
-      .min(1, "At least 1 coordinator is required.")
-      .max(50, "Coordinator count cannot exceed 50.")
+      .min(MIN_COORDINATORS, `At least ${MIN_COORDINATORS} coordinator is required.`)
+      .max(MAX_COORDINATORS, `Coordinator count cannot exceed ${MAX_COORDINATORS}.`)
       .optional(),
     startTime: z
       .string()
       .trim()
       .regex(HH_MM_REGEX, "Start time must use 24-hour HH:MM format.")
-      .default("10:00"),
+      .default(DEFAULT_START_TIME),
     durationHours: z
       .number()
       .finite("Duration must be a valid number.")
-      .min(1, "Duration must be at least 1 hour.")
-      .max(18, "Duration cannot exceed 18 hours.")
-      .default(6),
+      .min(MIN_DURATION_HOURS, `Duration must be at least ${MIN_DURATION_HOURS} hour.`)
+      .max(MAX_DURATION_HOURS, `Duration cannot exceed ${MAX_DURATION_HOURS} hours.`)
+      .default(DEFAULT_DURATION_HOURS),
     foodFloorPerGuest: z
       .number()
       .finite("Food floor must be a valid number.")
       .min(0, "Minimum food spend cannot be negative.")
       .max(100_000, "Food floor exceeds supported limit.")
-      .default(80),
+      .default(DEFAULT_FOOD_FLOOR_PER_GUEST),
     notes: z
       .string()
       .trim()
-      .max(500, "Notes cannot exceed 500 characters.")
+      .max(MAX_NOTES_LENGTH, `Notes cannot exceed ${MAX_NOTES_LENGTH} characters.`)
       .default(""),
   })
   .transform((data) => ({
@@ -160,16 +124,14 @@ export const EventInputSchema = z
   }))
   .superRefine((data, ctx) => {
     const startMinutes = parseTimeToMinutes(data.startTime);
-    if (startMinutes !== null) {
-      const endMinutes = startMinutes + Math.round(data.durationHours * 60);
-      if (endMinutes > 24 * 60) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["durationHours"],
-          message:
-            "Event window cannot cross midnight (start time + duration must end by 24:00).",
-        });
-      }
+    if (startMinutes === null) return;
+    const endMinutes = startMinutes + Math.round(data.durationHours * MINUTES_PER_HOUR);
+    if (endMinutes > MINUTES_PER_DAY) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["durationHours"],
+        message: "Event window cannot cross midnight (start time + duration must end by 24:00).",
+      });
     }
   });
 
@@ -227,7 +189,7 @@ export const BudgetLineSchema = z.object({
   category: z.enum(BUDGET_CATEGORIES),
   item: z.string().trim().min(2).max(140),
   quantity: z.number().finite().nonnegative().max(1_000_000),
-  unitCost: z.number().finite().nonnegative().max(100_000_000),
+  unitCost: z.number().finite().nonnegative().max(MAX_BUDGET_INR),
   rationale: z.string().trim().min(2).max(240),
 });
 export type BudgetLine = z.infer<typeof BudgetLineSchema>;
@@ -276,29 +238,31 @@ export const CriticIssueSchema = z.object({
 });
 
 export const CriticOutputSchema = z.object({
-  issues: z.array(CriticIssueSchema).max(6),
+  issues: z.array(CriticIssueSchema).max(MAX_CRITIC_ISSUES),
   resolvedIds: z.array(z.string().trim().min(1).max(30)).max(20),
 });
 export type CriticOutput = z.infer<typeof CriticOutputSchema>;
 
-export interface Change {
-  id: string;
-  round: number;
-  issueId: string;
-  what: string;
-  before: string;
-  after: string;
-  injected?: boolean;
-}
+export const ChangeSchema = z.object({
+  id: z.string(),
+  round: z.number().int().min(0),
+  issueId: z.string(),
+  what: z.string(),
+  before: z.string(),
+  after: z.string(),
+  injected: z.boolean().optional(),
+});
+export type Change = z.infer<typeof ChangeSchema>;
 
-export interface FeasibilityResult {
-  feasible: boolean;
-  foodTotal: number;
-  minContingency: number;
-  minRequiredBudget: number;
-  maxGuestsAtBudget: number | null;
-  reason?: string;
-}
+export const FeasibilityResultSchema = z.object({
+  feasible: z.boolean(),
+  foodTotal: z.number(),
+  minContingency: z.number(),
+  minRequiredBudget: z.number(),
+  maxGuestsAtBudget: z.number().nullable(),
+  reason: z.string().optional(),
+});
+export type FeasibilityResult = z.infer<typeof FeasibilityResultSchema>;
 
 export const AgentStepSchema = z.discriminatedUnion("step", [
   z.object({
@@ -327,80 +291,3 @@ export const AgentStepSchema = z.discriminatedUnion("step", [
   }),
 ]);
 export type AgentRequest = z.infer<typeof AgentStepSchema>;
-
-export interface EventPreset {
-  id: string;
-  label: string;
-  summary: string;
-  buildInput: (today?: string) => EventInput;
-}
-
-export function getEventPresets(today: string = getTodayInIndia()): EventPreset[] {
-  return [
-    {
-      id: "techfest",
-      label: "TechFest",
-      summary: "300 guests · ₹50,000 · 8 coordinators",
-      buildInput: (baseToday = today) => ({
-        eventType: "College TechFest",
-        eventDate: addDaysToDate(baseToday, 14),
-        budget: 50000,
-        guestCount: 300,
-        coordinatorCount: 8,
-        startTime: "10:00",
-        durationHours: 6,
-        foodFloorPerGuest: 80,
-        notes: "Includes keynote, coding contest, and demo stalls in two seminar halls.",
-      }),
-    },
-    {
-      id: "workshop",
-      label: "Workshop",
-      summary: "80 guests · ₹15,000 · 3 coordinators",
-      buildInput: (baseToday = today) => ({
-        eventType: "Hands-on Design & AI Workshop",
-        eventDate: addDaysToDate(baseToday, 10),
-        budget: 15000,
-        guestCount: 80,
-        coordinatorCount: 3,
-        startTime: "10:00",
-        durationHours: 6,
-        foodFloorPerGuest: 80,
-        notes: "Single auditorium with projector, Wi-Fi backup, tea breaks, and certificates.",
-      }),
-    },
-    {
-      id: "birthday",
-      label: "Birthday",
-      summary: "50 guests · ₹25,000 · 2 coordinators",
-      buildInput: (baseToday = today) => ({
-        eventType: "Family Birthday Party",
-        eventDate: addDaysToDate(baseToday, 7),
-        budget: 25000,
-        guestCount: 50,
-        coordinatorCount: 2,
-        startTime: "17:00",
-        durationHours: 4,
-        foodFloorPerGuest: 80,
-        notes: "Family-friendly evening celebration with cake cutting, music, and games.",
-      }),
-    },
-    {
-      id: "tight-budget",
-      label: "Tight budget",
-      summary: "300 guests · ₹15,000 · 8 coordinators",
-      buildInput: (baseToday = today) => ({
-        eventType: "College TechFest",
-        eventDate: addDaysToDate(baseToday, 14),
-        budget: 15000,
-        guestCount: 300,
-        coordinatorCount: 8,
-        startTime: "10:00",
-        durationHours: 6,
-        foodFloorPerGuest: 80,
-        notes: "High turnout expected with strict ₹15,000 cap.",
-      }),
-    },
-  ];
-}
-

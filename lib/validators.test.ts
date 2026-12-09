@@ -202,7 +202,8 @@ describe("runCodeChecks (V1–V10)", () => {
 
   it("V7: detects dependency cycle", () => {
     const plan = makeBasePlan();
-    plan.tasks[0] = { ...plan.tasks[0]!, dependsOn: ["T2"] };
+    const t0 = plan.tasks[0];
+    if (t0) plan.tasks[0] = { ...t0, dependsOn: ["T2"] };
     const res = runCodeChecks(makeBaseInput(), plan, makeBaseDraft(), TODAY);
     const v7 = res.issues.find((i) => i.id === "V7");
     expect(v7?.severity).toBe("critical");
@@ -212,7 +213,8 @@ describe("runCodeChecks (V1–V10)", () => {
   it("V8: flags when Task A depends on B but B is due later (smaller daysBeforeEvent)", () => {
     const plan = makeBasePlan();
     // T2 depends on T1; make T1 due 3 days before while T2 is due 10 days before
-    plan.tasks[0] = { ...plan.tasks[0]!, daysBeforeEvent: 3 };
+    const t0 = plan.tasks[0];
+    if (t0) plan.tasks[0] = { ...t0, daysBeforeEvent: 3 };
     const res = runCodeChecks(makeBaseInput(), plan, makeBaseDraft(), TODAY);
     const v8 = res.issues.find((i) => i.id === "V8");
     expect(v8?.severity).toBe("critical");
@@ -228,7 +230,8 @@ describe("runCodeChecks (V1–V10)", () => {
 
   it("V10: emits a warning (not critical) for undefined owner role", () => {
     const draft = makeBaseDraft();
-    draft.schedule[0] = { ...draft.schedule[0]!, ownerRole: "External Caterer" };
+    const s0 = draft.schedule[0];
+    if (s0) draft.schedule[0] = { ...s0, ownerRole: "External Caterer" };
     const res = runCodeChecks(makeBaseInput(), makeBasePlan(), draft, TODAY);
     const v10 = res.issues.find((i) => i.id === "V10");
     expect(v10?.severity).toBe("warning");
@@ -292,8 +295,10 @@ describe("diffDrafts and determinePlanStatus", () => {
   it("computes accurate revision ledger diffs linked to matching issues", () => {
     const prev = makeBaseDraft();
     const next = makeBaseDraft();
-    next.budget[1] = { ...next.budget[1]!, unitCost: 8000 };
-    next.schedule[1] = { ...next.schedule[1]!, start: "11:15", end: "12:30" };
+    const b1 = next.budget[1];
+    if (b1) next.budget[1] = { ...b1, unitCost: 8000 };
+    const s1 = next.schedule[1];
+    if (s1) next.schedule[1] = { ...s1, start: "11:15", end: "12:30" };
 
     const issues: Issue[] = [
       { id: "V1", source: "rule", severity: "critical", area: "budget", evidence: "B2 too high", fix: "Lower B2" },

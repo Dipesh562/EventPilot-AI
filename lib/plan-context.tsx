@@ -7,8 +7,10 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react";
+import { EVENT_STORAGE_KEY } from "@/lib/constants";
 import {
   injectClashAndRepair,
   orchestratePlan,
@@ -17,20 +19,12 @@ import {
   type TimelineEvent,
 } from "@/lib/orchestrator";
 import {
-  getEffectiveCoordinatorCount,
+  addDaysToDate,
   getEventPresets,
   getTodayInIndia,
   type EventInput,
 } from "@/lib/schema";
-
-const STORAGE_KEY = "eventpilot-workspace-v1";
-
-interface PersistedState {
-  input: EventInput;
-  result: OrchestrationResult | null;
-  completedTaskIds: string[];
-  acknowledgedIssueIds: string[];
-}
+import { PersistedWorkspaceSchema } from "@/lib/workspace-schema";
 
 interface PlanContextValue {
   input: EventInput;
@@ -56,10 +50,32 @@ const PlanContext = createContext<PlanContextValue | null>(null);
 
 function getDefaultInput(): EventInput {
   const today = getTodayInIndia();
-  return getEventPresets(today)[0]!.buildInput(today);
+  const firstPreset = getEventPresets(today)[0];
+  if (firstPreset) return firstPreset.buildInput(today);
+  return {
+    eventType: "College TechFest",
+    eventDate: addDaysToDate(today, 14),
+    budget: 50000,
+    guestCount: 300,
+    coordinatorCount: 8,
+    startTime: "10:00",
+    durationHours: 6,
+    foodFloorPerGuest: 80,
+    notes: "",
+  };
 }
 
-export function PlanProvider({ children }: { children: ReactNode }) {
+function toggleSetValue(setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string): void {
+  setter((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+}
+
+/** Provides persistent event state, agent execution controls, and checklist tracking across routes. */
+export function PlanProvider({ children }: { children: ReactNode }): ReactElement {
   const [input, setInput] = useState<EventInput>(getDefaultInput);
   const [result, setResult] = useState<OrchestrationResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
@@ -71,98 +87,91 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   const lastSubmittedInput = useRef<EventInput | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Hydrate from localStorage on mount
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = window.localStorage.getItem(EVENT_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (parsed.input) {
-          setInput({
-            ...parsed.input,
-            coordinatorCount: getEffectiveCoordinatorCount(parsed.input),
-          });
-        }
-        if (parsed.result !== undefined && parsed.result !== null) {
-          setResult({
-            ...parsed.result,
-            input: {
-              ...parsed.result.input,
-              coordinatorCount: getEffectiveCoordinatorCount(parsed.result.input),
-            },
-          });
-        } else if (parsed.result === null) {
-          setResult(null);
-        }
-        if (Array.isArray(parsed.completedTaskIds)) {
-          setCompletedTaskIds(new Set(parsed.completedTaskIds));
-        }
-        if (Array.isArray(parsed.acknowledgedIssueIds)) {
-          setAcknowledgedIssueIds(new Set(parsed.acknowledgedIssueIds));
+        const parsedJson: unknown = JSON.parse(raw);
+        const validated = PersistedWorkspaceSchema.safeParse(parsedJson);
+        if (validated.success) {
+          setInput(validated.data.input);
+          setResult(validated.data.result);
+          setCompletedTaskIds(new Set(validated.data.completedTaskIds));
+          setAcknowledgedIssueIds(new Set(validated.data.acknowledgedIssueIds));
+        } else {
+          window.localStorage.removeItem(EVENT_STORAGE_KEY);
         }
       }
     } catch {
-      // Ignore corrupt storage
+      try {
+        window.localStorage.removeItem(EVENT_STORAGE_KEY);
+      } catch {
+        // Ignore unavailable storage
+      }
     } finally {
       setHydrated(true);
     }
   }, []);
 
-  // Persist to localStorage on state changes
   useEffect(() => {
     if (!hydrated) return;
     try {
-      const payload: PersistedState = {
+      const payload = {
         input,
         result,
         completedTaskIds: Array.from(completedTaskIds),
         acknowledgedIssueIds: Array.from(acknowledgedIssueIds),
       };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(EVENT_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
   }, [hydrated, input, result, completedTaskIds, acknowledgedIssueIds]);
 
-  const runPlan = useCallback(async (nextInput: EventInput): Promise<OrchestrationResult | null> => {
+  const startAbortScope = useCallback((): AbortController => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
-
-    lastSubmittedInput.current = nextInput;
-    setInput(nextInput);
-    setIsRunning(true);
-    setLiveEvents([]);
-    setResult(null);
-    setCompletedTaskIds(new Set());
-    setAcknowledgedIssueIds(new Set());
-
-    const out = await orchestratePlan(nextInput, {
-      signal: controller.signal,
-      onEvent: (ev) => {
-        setLiveEvents((prev) => [...prev, ev]);
-      },
-    });
-
-    if (!controller.signal.aborted) {
-      setResult(out);
-      setIsRunning(false);
-      return out;
-    }
-    return null;
+    return controller;
   }, []);
 
+  const runPlan = useCallback(
+    async (nextInput: EventInput): Promise<OrchestrationResult | null> => {
+      const controller = startAbortScope();
+      lastSubmittedInput.current = nextInput;
+      setInput(nextInput);
+      setIsRunning(true);
+      setLiveEvents([]);
+      setResult(null);
+      setCompletedTaskIds(new Set());
+      setAcknowledgedIssueIds(new Set());
+
+      const out = await orchestratePlan(nextInput, {
+        signal: controller.signal,
+        onEvent: (ev) => setLiveEvents((prev) => [...prev, ev]),
+      });
+
+      if (!controller.signal.aborted) {
+        setResult(out);
+        setIsRunning(false);
+        return out;
+      }
+      return null;
+    },
+    [startAbortScope],
+  );
+
   const applyAdjustedInput = useCallback(
-    async (nextInput: EventInput) => runPlan(nextInput),
+    async (nextInput: EventInput): Promise<OrchestrationResult | null> => runPlan(nextInput),
     [runPlan],
   );
 
-  const retryRun = useCallback(async () => {
+  const retryRun = useCallback(async (): Promise<OrchestrationResult | null> => {
     const target = lastSubmittedInput.current ?? input;
     return runPlan(target);
   }, [input, runPlan]);
 
-  const resetPlan = useCallback(() => {
+  const resetPlan = useCallback((): void => {
     abortControllerRef.current?.abort();
     setIsRunning(false);
     setLiveEvents([]);
@@ -170,21 +179,19 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     setCompletedTaskIds(new Set());
     setAcknowledgedIssueIds(new Set());
     try {
-      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(EVENT_STORAGE_KEY);
     } catch {
-      // Ignore
+      // Ignore storage removal errors
     }
   }, []);
 
   const runScenario = useCallback(
-    async (nextInput: EventInput, label: string) => {
+    async (nextInput: EventInput, label: string): Promise<void> => {
       if (!result || isRunning) return;
       setInput(nextInput);
       lastSubmittedInput.current = nextInput;
 
-      abortControllerRef.current?.abort();
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
+      const controller = startAbortScope();
       setIsRunning(true);
       setLiveEvents([]);
       const snapshot = result;
@@ -203,10 +210,10 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         setIsRunning(false);
       }
     },
-    [isRunning, result],
+    [isRunning, result, startAbortScope],
   );
 
-  const add50Guests = useCallback(async () => {
+  const add50Guests = useCallback(async (): Promise<void> => {
     if (!result) return;
     await runScenario(
       { ...result.input, guestCount: result.input.guestCount + 50 },
@@ -214,7 +221,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     );
   }, [result, runScenario]);
 
-  const cutBudget20 = useCallback(async () => {
+  const cutBudget20 = useCallback(async (): Promise<void> => {
     if (!result) return;
     await runScenario(
       { ...result.input, budget: Math.max(1, Math.round(result.input.budget * 0.8)) },
@@ -222,11 +229,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     );
   }, [result, runScenario]);
 
-  const injectClash = useCallback(async () => {
+  const injectClash = useCallback(async (): Promise<void> => {
     if (!result || !result.draft || !result.plan || isRunning) return;
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+    const controller = startAbortScope();
     setIsRunning(true);
     setLiveEvents([]);
     const snapshot = result;
@@ -242,25 +247,17 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       setResult(out);
       setIsRunning(false);
     }
-  }, [isRunning, result]);
+  }, [isRunning, result, startAbortScope]);
 
-  const toggleTask = useCallback((taskId: string) => {
-    setCompletedTaskIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
-      return next;
-    });
-  }, []);
+  const toggleTask = useCallback(
+    (taskId: string): void => toggleSetValue(setCompletedTaskIds, taskId),
+    [],
+  );
 
-  const toggleAcknowledgeIssue = useCallback((issueId: string) => {
-    setAcknowledgedIssueIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(issueId)) next.delete(issueId);
-      else next.add(issueId);
-      return next;
-    });
-  }, []);
+  const toggleAcknowledgeIssue = useCallback(
+    (issueId: string): void => toggleSetValue(setAcknowledgedIssueIds, issueId),
+    [],
+  );
 
   return (
     <PlanContext.Provider
@@ -289,11 +286,11 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function usePlan() {
+/** Accesses active EventPilot workspace state and agent runners within PlanProvider. */
+export function usePlan(): PlanContextValue {
   const ctx = useContext(PlanContext);
   if (!ctx) {
     throw new Error("usePlan must be used within a PlanProvider");
   }
   return ctx;
 }
-

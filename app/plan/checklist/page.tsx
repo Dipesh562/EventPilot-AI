@@ -1,23 +1,35 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { AppShell } from "@/components/AppShell";
+import { CoordinatorFilterBar } from "@/components/CoordinatorFilterBar";
+import { MissingDraftCard } from "@/components/MissingDraftCard";
 import { usePlan } from "@/lib/plan-context";
 import { addDaysToDate, type ChecklistItem } from "@/lib/schema";
 
 type FilterMode = "all" | "pending" | "completed";
 
-function groupByPhase(items: ChecklistItem[]) {
+function groupByPhase(items: ChecklistItem[]): Array<{
+  id: string;
+  title: string;
+  items: ChecklistItem[];
+}> {
   const sorted = [...items].sort((a, b) => b.daysBeforeEvent - a.daysBeforeEvent);
   return [
     { id: "early", title: "Early Prep", items: sorted.filter((i) => i.daysBeforeEvent >= 7) },
-    { id: "week", title: "Final Week", items: sorted.filter((i) => i.daysBeforeEvent >= 1 && i.daysBeforeEvent <= 6) },
+    {
+      id: "week",
+      title: "Final Week",
+      items: sorted.filter((i) => i.daysBeforeEvent >= 1 && i.daysBeforeEvent <= 6),
+    },
     { id: "day", title: "Event Day", items: sorted.filter((i) => i.daysBeforeEvent === 0) },
   ].filter((g) => g.items.length > 0);
 }
 
-function ChecklistContent() {
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2";
+
+function ChecklistContent(): ReactElement | null {
   const { result, completedTaskIds, toggleTask } = usePlan();
   const [filter, setFilter] = useState<FilterMode>("all");
   const [selectedCoord, setSelectedCoord] = useState("all");
@@ -25,16 +37,8 @@ function ChecklistContent() {
   if (!result) return null;
 
   const { input, plan, draft } = result;
-
   if (!draft) {
-    return (
-      <div className="mx-auto max-w-4xl rounded-xl border border-[#E2E8F0] bg-white p-6">
-        <h1 className="text-lg font-semibold text-[#0F172A]">Checklist</h1>
-        <Link href="/plan" className="mt-3 inline-block text-xs font-medium text-[#2563EB] hover:underline">
-          ← Back to Overview
-        </Link>
-      </div>
-    );
+    return <MissingDraftCard title="Checklist" />;
   }
 
   const taskTitleMap = new Map((plan?.tasks ?? []).map((t) => [t.id, t.title]));
@@ -55,19 +59,24 @@ function ChecklistContent() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">Checklist</h1>
-          <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
+          <p className="mt-0.5 text-xs text-[#475569] tabular-nums">
             {doneCount} / {scoped.length} done
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white p-0.5 print:hidden">
+        <div
+          role="group"
+          aria-label="Filter tasks by completion"
+          className="flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white p-0.5 print:hidden"
+        >
           {(["all", "pending", "completed"] as FilterMode[]).map((mode) => (
             <button
               key={mode}
               type="button"
+              aria-pressed={filter === mode}
               onClick={() => setFilter(mode)}
-              className={`rounded px-2.5 py-1 text-xs font-medium capitalize ${
-                filter === mode ? "bg-[#EFF6FF] text-[#2563EB]" : "text-[#64748B]"
+              className={`rounded px-2.5 py-1 text-xs font-medium capitalize ${FOCUS_RING} ${
+                filter === mode ? "bg-[#EFF6FF] text-[#1D4ED8]" : "text-[#475569]"
               }`}
             >
               {mode === "completed" ? "Done" : mode}
@@ -76,35 +85,11 @@ function ChecklistContent() {
         </div>
       </header>
 
-      {coordinators.length > 1 && (
-        <div className="flex flex-wrap gap-1.5 print:hidden">
-          <button
-            type="button"
-            onClick={() => setSelectedCoord("all")}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-              selectedCoord === "all"
-                ? "bg-[#EFF6FF] text-[#2563EB]"
-                : "border border-[#E2E8F0] bg-white text-[#475569]"
-            }`}
-          >
-            All
-          </button>
-          {coordinators.map((coord) => (
-            <button
-              key={coord}
-              type="button"
-              onClick={() => setSelectedCoord(coord)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                selectedCoord === coord
-                  ? "bg-[#EFF6FF] text-[#2563EB]"
-                  : "border border-[#E2E8F0] bg-white text-[#475569]"
-              }`}
-            >
-              {coord}
-            </button>
-          ))}
-        </div>
-      )}
+      <CoordinatorFilterBar
+        coordinators={coordinators}
+        selected={selectedCoord}
+        onSelect={setSelectedCoord}
+      />
 
       <div className="space-y-4">
         {groups.map((group) => {
@@ -119,14 +104,27 @@ function ChecklistContent() {
           if (visible.length === 0) return null;
 
           return (
-            <section key={group.id} className="rounded-xl border border-[#E2E8F0] bg-white p-5">
+            <section
+              key={group.id}
+              aria-labelledby={`phase-${group.id}`}
+              className="rounded-xl border border-[#E2E8F0] bg-white p-5"
+            >
               <div className="flex items-center justify-between text-xs">
-                <h2 className="font-semibold text-[#0F172A]">{group.title}</h2>
-                <span className="font-medium text-[#047857] tabular-nums">
+                <h2 id={`phase-${group.id}`} className="font-semibold text-[#0F172A]">
+                  {group.title}
+                </h2>
+                <span className="font-medium text-[#065F46] tabular-nums">
                   {groupDone}/{group.items.length}
                 </span>
               </div>
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+              <div
+                role="progressbar"
+                aria-label={`${group.title} completion`}
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#F1F5F9]"
+              >
                 <div className="h-full rounded-full bg-[#047857]" style={{ width: `${pct}%` }} />
               </div>
 
@@ -145,21 +143,21 @@ function ChecklistContent() {
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleTask(item.taskId)}
-                        className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#2563EB]"
+                        className={`mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#2563EB] ${FOCUS_RING}`}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <label
                             htmlFor={`chk-${item.taskId}`}
                             className={`cursor-pointer text-sm font-medium ${
-                              checked ? "line-through text-[#94A3B8]" : "text-[#0F172A]"
+                              checked ? "text-[#475569] line-through" : "text-[#0F172A]"
                             }`}
                           >
                             {item.action}
                           </label>
-                          <span className="text-xs text-[#64748B] tabular-nums">{due}</span>
+                          <span className="text-xs text-[#475569] tabular-nums">{due}</span>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#475569]">
                           <span className="rounded bg-[#F8FAFC] px-2 py-0.5 font-medium text-[#334155] ring-1 ring-[#E2E8F0]">
                             {item.ownerRole}
                           </span>
@@ -178,7 +176,7 @@ function ChecklistContent() {
   );
 }
 
-export default function ChecklistPage() {
+export default function ChecklistPage(): ReactElement {
   return (
     <AppShell>
       <ChecklistContent />

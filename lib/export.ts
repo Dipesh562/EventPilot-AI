@@ -1,20 +1,17 @@
+import { CONTINGENCY_RATE } from "./constants";
+import { formatINR } from "./format";
 import type { OrchestrationResult } from "./orchestrator";
-import { addDaysToDate, getEffectiveCoordinatorCount } from "./schema";
 import {
-  formatINR,
-  getBudgetLineTotal,
-  getBudgetTotal,
-  getCategoryTotal,
-} from "./validators";
+  addDaysToDate,
+  getEffectiveCoordinatorCount,
+  type ChecklistItem,
+  type Draft,
+} from "./schema";
+import { getBudgetLineTotal, getBudgetTotal, getCategoryTotal } from "./validators";
 
-/**
- * Formats a verified (or infeasible) run sheet as clean Markdown for clipboard export.
- */
-export function formatPlanAsMarkdown(result: OrchestrationResult): string {
-  const { input, status, feasibility, plan, draft, passedCount, totalCount, issues, changes, notes } =
-    result;
-
-  const lines: string[] = [
+function formatHeaderLines(result: OrchestrationResult): string[] {
+  const { input, status, passedCount, totalCount } = result;
+  return [
     `# EventPilot AI Run Sheet — ${input.eventType}`,
     "",
     `- **Date:** ${input.eventDate}`,
@@ -25,116 +22,155 @@ export function formatPlanAsMarkdown(result: OrchestrationResult): string {
     `- **Food floor (user assumption):** ${formatINR(input.foodFloorPerGuest)}/guest`,
     `- **Status:** ${status}${totalCount > 0 ? ` (${passedCount} of ${totalCount} code checks passed)` : ""}`,
   ];
+}
 
-  if (!feasibility.feasible) {
+function formatScheduleLines(draft: Draft): string[] {
+  const lines: string[] = [
+    "",
+    `## Schedule (Draft v${draft.version})`,
+    "| Time | ID | Activity | Location | Owner |",
+    "|---|---|---|---|---|",
+  ];
+  for (const item of draft.schedule) {
     lines.push(
-      "",
-      "## Feasibility Verdict",
-      feasibility.reason ?? "Food floor plus 5% contingency exceeds budget.",
-      `- Minimum viable budget for ${input.guestCount} guests: ${formatINR(feasibility.minRequiredBudget)}`,
-      `- Maximum guests at ${formatINR(input.budget)}: ${feasibility.maxGuestsAtBudget ?? "Unlimited"}`,
+      `| ${item.start}–${item.end} | ${item.id} | ${item.activity} | ${item.location} | ${item.ownerRole} |`,
     );
-    return lines.join("\n");
+  }
+  return lines;
+}
+
+function formatBudgetLines(result: OrchestrationResult, draft: Draft): string[] {
+  const { input } = result;
+  const total = getBudgetTotal(draft.budget);
+  const food = getCategoryTotal(draft.budget, "food");
+  const contingency = getCategoryTotal(draft.budget, "contingency");
+
+  const lines: string[] = [
+    "",
+    "## Budget (AI Estimates, Not Vendor Quotes)",
+    "| ID | Category | Item | Qty × Unit | Subtotal | Rationale |",
+    "|---|---|---|---:|---:|---|",
+  ];
+  for (const line of draft.budget) {
+    lines.push(
+      `| ${line.id} | ${line.category} | ${line.item} | ${line.quantity} × ${formatINR(line.unitCost)} | ${formatINR(getBudgetLineTotal(line))} | ${line.rationale} |`,
+    );
+  }
+  lines.push(
+    "",
+    `- **Code-verified total:** ${formatINR(total)} / ${formatINR(input.budget)}`,
+    `- **Food allocation:** ${formatINR(food)} (floor: ${formatINR(input.guestCount * input.foodFloorPerGuest)})`,
+    `- **Contingency allocation:** ${formatINR(contingency)} (5% min: ${formatINR(Math.ceil(input.budget * CONTINGENCY_RATE))})`,
+  );
+  return lines;
+}
+
+function formatChecklistLines(eventDate: string, sortedChecklist: ChecklistItem[]): string[] {
+  const lines: string[] = [
+    "",
+    "## Checklist",
+    "| Due Date (IST) | Task ID | Action | Owner |",
+    "|---|---|---|---|",
+  ];
+  for (const c of sortedChecklist) {
+    const due = addDaysToDate(eventDate, -c.daysBeforeEvent);
+    lines.push(`| ${due} (${c.daysBeforeEvent}d before) | ${c.taskId} | ${c.action} | ${c.ownerRole} |`);
+  }
+  return lines;
+}
+
+function formatTeamResponsibilities(
+  eventDate: string,
+  draft: Draft,
+  sortedChecklist: ChecklistItem[],
+): string[] {
+  const byOwner = new Map<string, { schedule: string[]; tasks: string[] }>();
+
+  for (const item of draft.schedule) {
+    const owner = item.ownerRole.trim();
+    const entry = byOwner.get(owner) ?? { schedule: [], tasks: [] };
+    entry.schedule.push(`${item.start}–${item.end}: ${item.activity} (${item.location})`);
+    byOwner.set(owner, entry);
+  }
+  for (const item of sortedChecklist) {
+    const owner = item.ownerRole.trim();
+    const entry = byOwner.get(owner) ?? { schedule: [], tasks: [] };
+    const due = addDaysToDate(eventDate, -item.daysBeforeEvent);
+    entry.tasks.push(`${item.action} (due ${due})`);
+    byOwner.set(owner, entry);
   }
 
-  if (draft) {
-    lines.push("", `## Schedule (Draft v${draft.version})`, "| Time | ID | Activity | Location | Owner |", "|---|---|---|---|---|");
-    for (const item of draft.schedule) {
-      lines.push(
-        `| ${item.start}–${item.end} | ${item.id} | ${item.activity} | ${item.location} | ${item.ownerRole} |`,
-      );
-    }
+  if (byOwner.size === 0) return [];
 
-    const total = getBudgetTotal(draft.budget);
-    const food = getCategoryTotal(draft.budget, "food");
-    const contingency = getCategoryTotal(draft.budget, "contingency");
+  const lines: string[] = ["", "## Team Responsibilities Summary"];
+  for (const [owner, entry] of byOwner) {
     lines.push(
-      "",
-      "## Budget (AI Estimates, Not Vendor Quotes)",
-      "| ID | Category | Item | Qty × Unit | Subtotal | Rationale |",
-      "|---|---|---|---:|---:|---|",
+      `### ${owner} (${entry.schedule.length} session${entry.schedule.length === 1 ? "" : "s"}, ${entry.tasks.length} task${entry.tasks.length === 1 ? "" : "s"})`,
     );
-    for (const b of draft.budget) {
-      lines.push(
-        `| ${b.id} | ${b.category} | ${b.item} | ${b.quantity} × ${formatINR(b.unitCost)} | ${formatINR(getBudgetLineTotal(b))} | ${b.rationale} |`,
-      );
-    }
-    lines.push(
-      "",
-      `- **Code-verified total:** ${formatINR(total)} / ${formatINR(input.budget)}`,
-      `- **Food allocation:** ${formatINR(food)} (floor: ${formatINR(input.guestCount * input.foodFloorPerGuest)})`,
-      `- **Contingency allocation:** ${formatINR(contingency)} (5% min: ${formatINR(Math.ceil(input.budget * 0.05))})`,
-    );
-
-    lines.push("", "## Checklist", "| Due Date (IST) | Task ID | Action | Owner |", "|---|---|---|---|");
-    const sortedChecklist = [...draft.checklist].sort((a, b) => b.daysBeforeEvent - a.daysBeforeEvent);
-    for (const c of sortedChecklist) {
-      const due = addDaysToDate(input.eventDate, -c.daysBeforeEvent);
-      lines.push(`| ${due} (${c.daysBeforeEvent}d before) | ${c.taskId} | ${c.action} | ${c.ownerRole} |`);
-    }
-
-    // Team Responsibilities Summary grouped by coordinator
-    const byOwner = new Map<string, { schedule: string[]; tasks: string[] }>();
-    for (const item of draft.schedule) {
-      const owner = item.ownerRole.trim();
-      const entry = byOwner.get(owner) ?? { schedule: [], tasks: [] };
-      entry.schedule.push(`${item.start}–${item.end}: ${item.activity} (${item.location})`);
-      byOwner.set(owner, entry);
-    }
-    for (const item of sortedChecklist) {
-      const owner = item.ownerRole.trim();
-      const entry = byOwner.get(owner) ?? { schedule: [], tasks: [] };
-      const due = addDaysToDate(input.eventDate, -item.daysBeforeEvent);
-      entry.tasks.push(`${item.action} (due ${due})`);
-      byOwner.set(owner, entry);
-    }
-    if (byOwner.size > 0) {
-      lines.push("", "## Team Responsibilities Summary");
-      for (const [owner, entry] of byOwner) {
-        lines.push(
-          `### ${owner} (${entry.schedule.length} session${entry.schedule.length === 1 ? "" : "s"}, ${entry.tasks.length} task${entry.tasks.length === 1 ? "" : "s"})`,
-        );
-        for (const s of entry.schedule) {
-          lines.push(`- Session: ${s}`);
-        }
-        for (const t of entry.tasks) {
-          lines.push(`- Task: ${t}`);
-        }
-      }
-    }
+    for (const s of entry.schedule) lines.push(`- Session: ${s}`);
+    for (const t of entry.tasks) lines.push(`- Task: ${t}`);
   }
+  return lines;
+}
 
-  if (changes.length > 0) {
+function formatAuditTrailLines(result: OrchestrationResult): string[] {
+  const lines: string[] = [];
+  if (result.changes.length > 0) {
     lines.push("", "## Revision Ledger");
-    for (const ch of changes) {
+    for (const ch of result.changes) {
       const tag = ch.injected ? "Injected for testing" : `Round ${ch.round} · ${ch.issueId}`;
       lines.push(`- **[${tag}]** ${ch.what}: ~~${ch.before}~~ -> **${ch.after}**`);
     }
   }
-
-  if (issues.length > 0) {
+  if (result.issues.length > 0) {
     lines.push("", "## Open Issues");
-    for (const issue of issues) {
+    for (const issue of result.issues) {
       lines.push(
         `- **${issue.id} (${issue.severity.toUpperCase()}, ${issue.source}):** ${issue.evidence} — *Fix:* ${issue.fix}`,
       );
     }
   }
-
-  if (plan && plan.risksToWatch.length > 0) {
+  if (result.plan && result.plan.risksToWatch.length > 0) {
     lines.push("", "## Risks to Watch");
-    for (const r of plan.risksToWatch) {
-      lines.push(`- ${r}`);
-    }
+    for (const risk of result.plan.risksToWatch) lines.push(`- ${risk}`);
   }
-
-  if (notes.length > 0) {
+  if (result.notes.length > 0) {
     lines.push("", "## Repair Notes");
-    for (const n of notes) {
-      lines.push(`- ${n}`);
-    }
+    for (const note of result.notes) lines.push(`- ${note}`);
   }
-
-  return lines.join("\n");
+  return lines;
 }
 
+/**
+ * Formats a verified or infeasible event run sheet as clean Markdown for clipboard export.
+ * Preserves AI cost disclaimers, team breakdown grouped by coordinator, and audit diffs.
+ */
+export function formatPlanAsMarkdown(result: OrchestrationResult): string {
+  const lines = formatHeaderLines(result);
+
+  if (!result.feasibility.feasible) {
+    lines.push(
+      "",
+      "## Feasibility Verdict",
+      result.feasibility.reason ?? "Food floor plus 5% contingency exceeds budget.",
+      `- Minimum viable budget for ${result.input.guestCount} guests: ${formatINR(result.feasibility.minRequiredBudget)}`,
+      `- Maximum guests at ${formatINR(result.input.budget)}: ${result.feasibility.maxGuestsAtBudget ?? "Unlimited"}`,
+    );
+    return lines.join("\n");
+  }
+
+  if (result.draft) {
+    const sortedChecklist = [...result.draft.checklist].sort(
+      (a, b) => b.daysBeforeEvent - a.daysBeforeEvent,
+    );
+    lines.push(
+      ...formatScheduleLines(result.draft),
+      ...formatBudgetLines(result, result.draft),
+      ...formatChecklistLines(result.input.eventDate, sortedChecklist),
+      ...formatTeamResponsibilities(result.input.eventDate, result.draft, sortedChecklist),
+    );
+  }
+
+  lines.push(...formatAuditTrailLines(result));
+  return lines.join("\n");
+}

@@ -1,3 +1,4 @@
+import { CONTINGENCY_RATE } from "./constants";
 import {
   diffCalendarDays,
   formatMinutesToTime,
@@ -38,7 +39,7 @@ function getWindowBounds(input: EventInput): { startTime: string; endTime: strin
 function getWorkhorseConstraintsText(input: EventInput): string {
   const { startTime, endTime } = getWindowBounds(input);
   const requiredFood = Math.round(input.guestCount * input.foodFloorPerGuest);
-  const minContingency = Math.ceil(input.budget * 0.05);
+  const minContingency = Math.ceil(input.budget * CONTINGENCY_RATE);
   const coordCount = getEffectiveCoordinatorCount(input);
 
   return [
@@ -55,6 +56,7 @@ function getWorkhorseConstraintsText(input: EventInput): string {
   ].join("\n");
 }
 
+/** Builds the Mastermind prompt instructing role decomposition within coordinator headcount. */
 export function buildMastermindPrompt(
   input: EventInput,
   today: string = getTodayInIndia(),
@@ -86,6 +88,7 @@ export function buildMastermindPrompt(
   ].join("\n");
 }
 
+/** Builds the Workhorse prompt generating initial schedule, itemized budget, and checklist. */
 export function buildWorkhorsePrompt(input: EventInput, plan: MastermindPlan): string {
   const coordCount = getEffectiveCoordinatorCount(input);
   return [
@@ -102,6 +105,7 @@ export function buildWorkhorsePrompt(input: EventInput, plan: MastermindPlan): s
   ].join("\n");
 }
 
+/** Builds the Devil's Advocate audit prompt evaluating judgement flaws beyond deterministic rules. */
 export function buildCriticPrompt(params: {
   input: EventInput;
   plan: MastermindPlan;
@@ -133,6 +137,7 @@ export function buildCriticPrompt(params: {
   ].join("\n");
 }
 
+/** Builds the Workhorse repair prompt targeting reported rule and AI audit issues. */
 export function buildRepairPrompt(params: {
   input: EventInput;
   plan: MastermindPlan;
@@ -159,4 +164,3 @@ export function buildRepairPrompt(params: {
     `Issues to fix: ${JSON.stringify(params.issues)}`,
   ].join("\n");
 }
-

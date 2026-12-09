@@ -1,12 +1,19 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RATE_LIMIT_MAX_REQUESTS } from "@/lib/constants";
+import * as llm from "@/lib/llm";
 import { buildMastermindPrompt } from "@/lib/prompts";
 import { addDaysToDate, getTodayInIndia } from "@/lib/schema";
-import { POST } from "./route";
+import { POST, resetRateLimitStore } from "./route";
 
-describe("POST /api/agent server validation", () => {
+describe("POST /api/agent server validation & security", () => {
   const originalKey = process.env.GEMINI_API_KEY;
 
+  beforeEach(() => {
+    resetRateLimitStore();
+  });
+
   afterEach(() => {
+    vi.restoreAllMocks();
     if (originalKey === undefined) {
       delete process.env.GEMINI_API_KEY;
     } else {
@@ -23,6 +30,24 @@ describe("POST /api/agent server validation", () => {
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error: string; retryable: boolean };
     expect(json.retryable).toBe(false);
+  });
+
+  it("rejects Zod-invalid step name with HTTP 400", async () => {
+    const future = addDaysToDate(getTodayInIndia(), 10);
+    const req = new Request("http://localhost/api/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        step: "invalid_step",
+        input: {
+          eventType: "Workshop",
+          eventDate: future,
+          budget: 15000,
+          guestCount: 80,
+        },
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(400);
   });
 
   it("rejects payloads over 150 KB with HTTP 413", async () => {
@@ -107,6 +132,54 @@ describe("POST /api/agent server validation", () => {
     expect(json.error).toContain("GEMINI_API_KEY");
   });
 
+  it("returns sanitized HTTP 500 without leaking stack traces on unexpected internal exceptions", async () => {
+    vi.spyOn(llm, "generateStructuredJson").mockRejectedValueOnce(
+      new Error("Internal crash at /secret/path with key AIzaSecret123"),
+    );
+    const future = addDaysToDate(getTodayInIndia(), 14);
+    const req = new Request("http://localhost/api/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        step: "mastermind",
+        input: {
+          eventType: "TechFest",
+          eventDate: future,
+          budget: 50000,
+          guestCount: 300,
+        },
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(500);
+    const json = (await res.json()) as { error: string; retryable: boolean };
+    expect(json.error).toBe("Unexpected server error while processing agent request.");
+    expect(json.error).not.toContain("AIzaSecret123");
+    expect(json.retryable).toBe(true);
+  });
+
+  it("enforces sliding-window rate limit with HTTP 429", async () => {
+    const clientIp = "203.0.113.42";
+    for (let i = 0; i < RATE_LIMIT_MAX_REQUESTS; i++) {
+      const req = new Request("http://localhost/api/agent", {
+        method: "POST",
+        headers: { "x-forwarded-for": clientIp },
+        body: "{bad json",
+      });
+      const res = await POST(req);
+      expect(res.status).toBe(400);
+    }
+
+    const blockedReq = new Request("http://localhost/api/agent", {
+      method: "POST",
+      headers: { "x-forwarded-for": clientIp },
+      body: "{bad json",
+    });
+    const blockedRes = await POST(blockedReq);
+    expect(blockedRes.status).toBe(429);
+    const json = (await blockedRes.json()) as { retryable: boolean };
+    expect(json.retryable).toBe(true);
+  });
+
   it("rejects oversized content-length header and notes over 500 chars", async () => {
     const oversizedReq = new Request("http://localhost/api/agent", {
       method: "POST",
@@ -170,7 +243,6 @@ describe("POST /api/agent server validation", () => {
       }),
     });
     const legacyRes = await POST(legacyReq);
-    // Passes schema validation and reaches key check (503) rather than failing 400
     expect(legacyRes.status).toBe(503);
 
     const invalidCoordReq = new Request("http://localhost/api/agent", {
@@ -190,4 +262,3 @@ describe("POST /api/agent server validation", () => {
     expect(invalidCoordRes.status).toBe(400);
   });
 });
-
