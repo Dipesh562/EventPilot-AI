@@ -18,11 +18,16 @@ export class LlmError extends Error {
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_TIMEOUT_MS = 45_000;
 
+function stripEnvQuotes(value: string | undefined): string {
+  if (!value) return "";
+  return value.trim().replace(/^['"]|['"]$/g, "").trim();
+}
+
 function getServerConfig(): { apiKey: string; model: string } {
   if (typeof window !== "undefined") {
     throw new LlmError("AI client cannot execute in the browser.", 500, false);
   }
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = stripEnvQuotes(process.env.GEMINI_API_KEY);
   if (!apiKey) {
     throw new LlmError(
       "Server configuration incomplete: GEMINI_API_KEY is not set in .env.local.",
@@ -30,7 +35,7 @@ function getServerConfig(): { apiKey: string; model: string } {
       false,
     );
   }
-  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const model = stripEnvQuotes(process.env.GEMINI_MODEL) || DEFAULT_MODEL;
   return { apiKey, model };
 }
 
@@ -38,6 +43,13 @@ function classifySdkError(err: unknown): LlmError {
   if (err instanceof LlmError) return err;
 
   if (err instanceof Error) {
+    const status = (err as { status?: number }).status;
+    console.error("[llm] Gemini SDK error:", {
+      name: err.name,
+      status: status ?? null,
+      message: err.message.slice(0, 300),
+    });
+
     if (err.name === "AbortError" || /timed? out|aborted/i.test(err.message)) {
       return new LlmError(
         "The planning model timed out after 45 seconds. Please retry.",
@@ -45,8 +57,11 @@ function classifySdkError(err: unknown): LlmError {
         true,
       );
     }
-    const status = (err as { status?: number }).status;
-    if (status === 401 || status === 403 || /api key not valid|permission denied/i.test(err.message)) {
+    if (
+      status === 401 ||
+      status === 403 ||
+      /api key not valid|api_key_invalid|permission denied|unauthenticated/i.test(err.message)
+    ) {
       return new LlmError(
         "Model authentication failed on the server. Verify GEMINI_API_KEY.",
         502,
@@ -67,6 +82,35 @@ function classifySdkError(err: unknown): LlmError {
         false,
       );
     }
+    if (status === 400 || /invalid_argument|bad request/i.test(err.message)) {
+      return new LlmError(
+        "Model rejected the request (400). Verify GEMINI_API_KEY and GEMINI_MODEL on the server.",
+        502,
+        false,
+      );
+    }
+    if (
+      status === 500 ||
+      status === 502 ||
+      status === 503 ||
+      status === 504 ||
+      /unavailable|overloaded|high demand|internal error/i.test(err.message)
+    ) {
+      return new LlmError(
+        `The Gemini model service is temporarily busy (${status ?? 503}). Please retry.`,
+        503,
+        true,
+      );
+    }
+    if (/fetch failed|econnreset|enotfound|etimedout|network/i.test(err.message)) {
+      return new LlmError(
+        "Network error reaching the Gemini API from the server. Please retry.",
+        502,
+        true,
+      );
+    }
+  } else {
+    console.error("[llm] Unknown Gemini error:", String(err));
   }
 
   return new LlmError(
