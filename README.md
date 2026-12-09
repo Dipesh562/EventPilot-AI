@@ -46,7 +46,7 @@ Organiser Input ─► Feasibility Gate (code, 0 AI calls if impossible)
 
 ```bash
 cp .env.example .env.local
-# Add your server-side GEMINI_API_KEY (default model: gemini-3.8-flash)
+# Add your server-side GEMINI_API_KEY (default model: gemini-3.5-flash-lite)
 npm install
 npm test
 npm run typecheck

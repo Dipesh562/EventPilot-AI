@@ -20,4 +20,8 @@ Defined in [lib/prompts.ts](lib/prompts.ts) and documented in [docs/AGENT_PROMPT
 ### Phase 7–9: Stress Tests, Clash Injection, Export, Hardening & Docs
 - **Goal:** Implement `+50 guests`, `Budget -20%`, `Inject a clash`, Markdown export + print stylesheet, security/copy audit, and `README.md`.
 - **Changes & Fixes:** Extracted shared `runAuditAndRepairLoop` in `lib/orchestrator.ts` (avoiding Mastermind calls during stress/clash runs), added `injectScheduleClash` (`Injected for testing` badges in timeline & ledger), added `lib/export.ts`, added `content-length` pre-check in `app/api/agent/route.ts`, added `ArrowLeft`/`ArrowRight` tab keyboard support and exact `V10`-aware status text in `components/PlanView.tsx`.
-- **Verification:** Re-running full `npm test`, `npm run typecheck`, and `npm run build` after final edits.
+### Phase 8–9 Live Verification & Risk Fixes
+- **Failure & Fix 1 (Model Timeout):** Live end-to-end check revealed `gemini-3.8-flash` timed out after 45s on this key and `gemini-2.5-flash` returned 404. Switched default `GEMINI_MODEL` to `gemini-3.5-flash-lite` in `lib/llm.ts`, `.env.example`, `.env.local`, and `README.md`.
+- **Failure & Fix 2 (Schema CFG State Bloat):** `WorkhorseDraftPayloadSchema` returned 400 `INVALID_ARGUMENT` ("constraint has too many states for serving") from `gemini-3.5-flash-lite`. Added `simplifyJsonSchemaForGemini` in `lib/llm.ts` to strip high-cardinality bounds from the Gemini CFG while still enforcing full Zod validation on parse.
+- **Duplicate Docs Cleanup:** Removed duplicate root `EventPilot_PRD.md` and `EventPilot_Antigravity_Plan.md` so `docs/` holds the single canonical specs.
+- **Live Result:** TechFest (`300` guests, `₹50,000`, `2027-01-20`) completed all 3 live steps in **10.49s** (`Mastermind`: 4.54s, `Workhorse`: 2.79s, `Critic`: 3.16s). `npm test` (32/32), `tsc --noEmit`, and `npm run build` all passed.

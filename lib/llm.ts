@@ -15,7 +15,7 @@ export class LlmError extends Error {
   }
 }
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_TIMEOUT_MS = 45_000;
 
 function getServerConfig(): { apiKey: string; model: string } {
@@ -128,6 +128,38 @@ async function callOnce<T>(params: {
   return validated.data;
 }
 
+const CFG_BLOAT_KEYS = new Set([
+  "$schema",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minItems",
+  "maxItems",
+]);
+
+/**
+ * Strips high-cardinality regex/min/max/length bounds from JSON Schema sent to Gemini
+ * so structured-output CFG compilation stays small, while full Zod validation still runs on parse.
+ */
+function simplifyJsonSchemaForGemini(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map(simplifyJsonSchemaForGemini);
+  }
+  if (node !== null && typeof node === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (CFG_BLOAT_KEYS.has(key)) continue;
+      out[key] = simplifyJsonSchemaForGemini(value);
+    }
+    return out;
+  }
+  return node;
+}
+
 /**
  * Requests structured JSON from the configured Gemini model, validates against Zod,
  * times out after 45s per call, and retries once with the validation error if output fails validation.
@@ -140,7 +172,8 @@ export async function generateStructuredJson<T>(options: {
   const { apiKey, model } = getServerConfig();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const ai = new GoogleGenAI({ apiKey });
-  const jsonSchema = z.toJSONSchema(options.schema) as Record<string, unknown>;
+  const rawJsonSchema = z.toJSONSchema(options.schema) as Record<string, unknown>;
+  const jsonSchema = simplifyJsonSchemaForGemini(rawJsonSchema) as Record<string, unknown>;
 
   try {
     return await callOnce({

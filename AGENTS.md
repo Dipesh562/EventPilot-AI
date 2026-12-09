@@ -1,6 +1,6 @@
 # EventPilot AI
 
-Read `docs/PRD.md`, `docs/CONTRACT.md`, and `docs/IMPLEMENTATION_PLAN.md` before any task. `docs/PRD.md` (`EventPilot_PRD.md`) and `docs/CONTRACT.md` are the source of truth.
+Read `docs/PRD.md`, `docs/CONTRACT.md`, and `docs/IMPLEMENTATION_PLAN.md` before any task. `docs/PRD.md` and `docs/CONTRACT.md` are the source of truth.
 
 ## Rules
 - Solo 4-hour hackathon. Choose the simplest working solution.
