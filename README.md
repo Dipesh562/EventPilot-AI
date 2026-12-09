@@ -1,8 +1,9 @@
+
 # EventPilot AI
 
 > **Three agents. One reliable event plan.**
 
-- **Live Demo:** [Live App](<YOUR_VERCEL_URL>)
+- **Live Demo:** [https://eventpilot-henna-seven.vercel.app](https://eventpilot-henna-seven.vercel.app)
 - **Repository:** [Dipesh562/EventPilot-AI](https://github.com/Dipesh562/EventPilot-AI)
 - **Tech Stack:** Next.js 16 (App Router) · React 19 · TypeScript (strict) · Tailwind CSS v4 · Zod v4 · Gemini (`@google/genai`, `gemini-3.5-flash-lite`) · Vitest
 
